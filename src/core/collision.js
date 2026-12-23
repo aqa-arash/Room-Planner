@@ -1,11 +1,35 @@
 /** Everything that answers "can this go here?". */
-import { clamp, overlaps, pointInPolygon, bounds, round, rotate } from './geometry.js';
+import { clamp, overlaps, pointInPolygon, bounds, round, rotate, project } from './geometry.js';
 import { wallGeometry, doorSwing } from './walls.js';
 import { parts, footprint, itemBounds, doorSector } from './items.js';
 
+/**
+ * The solid parts of the walls. Doors in walls with space on both sides are passages;
+ * doors in outside walls stay solid, so furniture can never leave the home.
+ */
+function solidWalls(design, shapes) {
+  return shapes.flatMap((s) => {
+    const gaps = s.outer ? [] : design.room.openings.filter((o) => o.type === 'door' && o.wallId === s.wall.id).sort((a, b) => a.offset - b.offset);
+    if (!gaps.length) return [s];
+    const at = (along, off) => [s.a[0] + s.u[0] * along + s.n[0] * off, s.a[1] + s.u[1] * along + s.n[1] * off];
+    const pieces = [];
+    let from = 0;
+    for (const gap of [...gaps, { offset: s.len, width: 0 }]) {
+      if (gap.offset - from > 0.1) {
+        const [startNear, startFar] = from ? [at(from, s.near), at(from, s.far)] : [s.quad[0], s.quad[3]];
+        const last = gap.offset >= s.len - 0.1;
+        const [endNear, endFar] = last ? [s.quad[1], s.quad[2]] : [at(gap.offset, s.near), at(gap.offset, s.far)];
+        pieces.push({ ...s, quad: [startNear, endNear, endFar, startFar] });
+      }
+      from = Math.max(from, gap.offset + gap.width);
+    }
+    return pieces;
+  });
+}
+
 export function context(design) {
   const geo = wallGeometry(design.room.walls);
-  return { design, ...geo };
+  return { design, ...geo, solids: solidWalls(design, geo.shapes) };
 }
 
 const zOverlap = (f, g) => f.z < g.z + g.h - 0.01 && g.z < f.z + f.h - 0.01;
@@ -14,7 +38,7 @@ export const solid = (f, g) => f.id !== g.id && !exempt(f) && !exempt(g) && g.fi
 const hits = (as, bs) => as.some((a) => bs.some((b) => overlaps(a, b)));
 
 export function hitsWall(ctx, polys) {
-  return ctx.shapes.some((s) => polys.some((p) => overlaps(p, s.quad)));
+  return ctx.solids.some((s) => polys.some((p) => overlaps(p, s.quad)));
 }
 
 /** True when rooms exist but the item's centre is in none of them. */
@@ -26,7 +50,7 @@ export function outside(ctx, f) {
 export function blockers(ctx, f) {
   const boxes = parts(f);
   return [
-    ...ctx.shapes.filter((s) => boxes.some((p) => overlaps(p, s.quad))).map((s) => ({ key: `wall:${s.wall.id}`, name: 'a wall' })),
+    ...ctx.solids.filter((s) => boxes.some((p) => overlaps(p, s.quad))).map((s) => ({ key: `wall:${s.wall.id}`, name: 'a wall' })),
     ...ctx.design.items.filter((g) => solid(f, g) && hits(boxes, parts(g))).map((g) => ({ key: g.id, name: g.name })),
   ];
 }
@@ -74,6 +98,12 @@ export function issues(ctx) {
       } else if (solid(f, g)) {
         add(f, g.name);
         add(g, f.name);
+      }
+      // A chair may tuck under a table, but one buried in anything else is a mistake.
+      const [chair, other] = f.type === 'chair' ? [f, g] : [g, f];
+      if (chair.type === 'chair' && !['table', 'rug'].includes(other.shape) && other.type !== 'chair' && zOverlap(f, g)
+        && parts(other).some((p) => pointInPolygon([chair.x, chair.y], p))) {
+        add(chair, `Hidden by ${other.name}`);
       }
     }
   });
@@ -184,13 +214,24 @@ export function resize(ctx, f, anchor, sign, point, step = 1) {
   settle(f, ['w', 'd', 'x', 'y'], blocked);
 }
 
-/** Finds a free spot for a new item. Mutates f and returns whether it succeeded. */
-export function place(ctx, f) {
+/** How far a point is from a room; 0 when inside it. */
+const distanceTo = (poly, p) => (pointInPolygon(p, poly) ? 0 : Math.min(...poly.map((a, i) => project(p, a, poly[(i + 1) % poly.length]).distance)));
+
+/** Finds a free spot for a new item, in the room nearest `near` first. Mutates f and returns success. */
+export function place(ctx, f, near) {
   if (f.fixture === 'radiator' && placeOnWall(ctx, f)) return true;
   const polys = ctx.rooms.length ? ctx.rooms.map((r) => r.polygon) : [[[0, 0], [500, 0], [500, 400], [0, 400]]];
+  if (near) polys.sort((a, b) => distanceTo(a, near) - distanceTo(b, near));
+  // Keep the floor just in front of a window clear when there is room elsewhere.
+  const windows = ctx.design.room.openings.filter((o) => o.type === 'window' && ctx.byId.has(o.wallId)).map((o) => {
+    const s = ctx.byId.get(o.wallId);
+    const at = (along, off) => [s.a[0] + s.u[0] * along + s.n[0] * off, s.a[1] + s.u[1] * along + s.n[1] * off];
+    return [at(o.offset, s.near), at(o.offset + o.width, s.near), at(o.offset + o.width, s.near + 20), at(o.offset, s.near + 20)];
+  });
   const swings = ctx.design.room.openings.filter((o) => o.type === 'door' && ctx.byId.has(o.wallId)).map((o) => doorSwing(o, ctx.byId.get(o.wallId)).sector);
-  for (const relaxed of [false, true]) {
-    for (const poly of polys) {
+  // One room at a time: a crowded spot in the room you are looking at beats a clear one elsewhere.
+  for (const poly of polys) {
+    for (const relaxed of [false, true]) {
       const room = bounds(poly), size = itemBounds(f);
       const range = (lo, hi) => {
         const list = [];
@@ -204,6 +245,7 @@ export function place(ctx, f) {
           f.y = round(top + size.d / 2);
           if (ctx.rooms.length && !footprint(f).every(([px, py]) => pointInPolygon([px + Math.sign(f.x - px) * 0.2, py + Math.sign(f.y - py) * 0.2], poly))) continue;
           if (blocker(ctx, f) || hits(parts(f), swings)) continue;
+          if (!relaxed && hits(parts(f), windows)) continue;
           if (!relaxed && ctx.design.items.some((g) => g.type !== 'rug' && hits(parts(f), parts(g)))) continue;
           return true;
         }

@@ -18,16 +18,16 @@ export const button = (label, onclick, props = {}) => h('button', { type: 'butto
 /** Accepts a decimal comma as well as a point; NaN when it is not a number. */
 export const parseNumber = (text) => (text.trim() ? Number(text.trim().replace(',', '.')) : NaN);
 
-export function numberField(label, value, onchange, { min = 0, max = 2000, disabled = false } = {}) {
+export function numberField(label, value, onchange, { min = 0, max = 2000, disabled = false, now = false } = {}) {
   return h('label', {}, label, h('input', {
     type: 'text', inputMode: 'decimal', value: Math.round(value * 10) / 10, disabled,
     onchange: (e) => {
       const v = parseNumber(e.target.value);
       const next = Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : value;
       e.target.value = Math.round(next * 10) / 10;
-      // In a form, Enter submits straight away, so the value must be stored now.
+      // `now` and forms only store a value, and a button may be pressed straight away.
       // Elsewhere, wait until focus has moved on so rebuilding the panel can keep it.
-      if (e.target.form) onchange(next);
+      if (now || e.target.form) onchange(next);
       else setTimeout(() => onchange(next));
     },
   }));

@@ -42,6 +42,7 @@ export class Store {
     if (project.designs.some((d) => d.id === active)) project.activeId = active;
     this.history.clear();
     this.emit();
+    if (!project.designs.some((d) => d.id === active)) this.onError('The design you had open was deleted in another tab.');
   }
 
   /** Records an undo step if the design differs from `before`. */
@@ -105,7 +106,12 @@ export class Store {
     this.persist();
     return true;
   }
-  addCustom(templates) {
+  addCustom(incoming) {
+    // Importing the same file twice must not fill the library with repeats.
+    const content = ({ key, ...rest }) => JSON.stringify(rest);
+    const have = new Set(this.custom.map(content));
+    const templates = incoming.filter((t) => !have.has(content(t)));
+    if (incoming.length && !templates.length) return 0;
     const room = LIMITS.custom - this.custom.length;
     const count = Math.min(room, templates.length);
     this.custom.push(...templates.slice(0, count));
@@ -116,12 +122,15 @@ export class Store {
     return -1;
   }
   removeCustom(key) { this.project.custom = this.custom.filter((t) => t.key !== key); this.persist(); }
-  /** Imported designs are added alongside; nothing existing is replaced. */
+  /** Imported designs are added alongside; nothing existing is replaced and exact repeats are skipped. */
   merge(incoming) {
-    const designs = incoming.designs.slice(0, LIMITS.designs - this.project.designs.length).map((d) => ({ ...d, id: uid() }));
+    const content = ({ name, room, items }) => JSON.stringify([name, room, items]);
+    const have = new Set(this.project.designs.map(content));
+    const designs = incoming.designs.filter((d) => !have.has(content(d))).slice(0, LIMITS.designs - this.project.designs.length).map((d) => ({ ...d, id: uid() }));
     this.project.designs.push(...designs);
-    const known = new Set(this.custom.map((t) => t.key));
-    this.addCustom(incoming.custom.filter((t) => !known.has(t.key)));
+    if (designs.length) this.project.activeId = designs[0].id;
+    this.addCustom(incoming.custom);
+    this.persist();
     return designs.length;
   }
 }

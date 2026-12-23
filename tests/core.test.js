@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rectangleRoom, findRooms, wallGeometry, addWall, setWallLength, wallLength, opening, freeOffset } from '../src/core/walls.js';
+import { rectangleRoom, findRooms, wallGeometry, addWall, setWallLength, wallLength, opening, freeOffset, nearestOffset } from '../src/core/walls.js';
 import { context, blocker, issues, slide, place, swingBlocker, rotateTo, resize } from '../src/core/collision.js';
 import { createItem, toggleFold, itemBounds, setBoundsPosition } from '../src/core/items.js';
 import { CATALOG } from '../src/core/catalog.js';
@@ -191,4 +191,41 @@ test('a second opening does not land on the first', () => {
   const offset = freeOffset(room, room.walls[0], 120);
   const door = room.openings[0];
   assert.ok(offset + 120 <= door.offset || offset >= door.offset + door.width);
+});
+
+test('furniture passes an inside doorway but never leaves through an outside one', () => {
+  const d = design(600, 300);
+  addWall(d.room, [300, 0], [300, 300]);
+  const divider = d.room.walls.find((w) => w.x1 === 300 && w.x2 === 300);
+  d.room.openings.push({ ...opening('door', divider), offset: 100 });
+  const chair = at(make('chair'), 150, 0);
+  chair.y = 145;
+  d.items.push(chair);
+  slide(context(d), chair, 450, 145);
+  assert.equal(chair.x, 450);
+  slide(context(d), chair, 450, 40);
+  slide(context(d), chair, 150, 40);
+  assert.ok(chair.x > 300, 'the wall beside the doorway stays solid');
+  const right = d.room.walls.find((w) => w.x1 === 600 && w.x2 === 600);
+  d.room.openings.push({ ...opening('door', right), offset: 100 });
+  Object.assign(chair, { x: 450, y: 145 });
+  slide(context(d), chair, 800, 145);
+  assert.ok(chair.x < 600);
+});
+
+test('openings slide past each other without overlapping', () => {
+  const room = rectangleRoom(400, 300);
+  room.openings.push({ ...opening('door', room.walls[0]), offset: 150 });
+  const wall = room.walls[0];
+  assert.equal(nearestOffset(room, wall, 60, 160), 90);
+  assert.equal(nearestOffset(room, wall, 60, 220), 240);
+  assert.equal(nearestOffset(room, wall, 200, 100), null);
+});
+
+test('new furniture goes to the room being looked at', () => {
+  const d = design(600, 300);
+  addWall(d.room, [300, 0], [300, 300]);
+  const table = make('coffee-table');
+  assert.ok(place(context(d), table, [500, 150]));
+  assert.ok(table.x > 300);
 });

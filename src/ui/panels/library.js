@@ -24,7 +24,8 @@ function customForm(app) {
         try {
           const template = schema.template({ ...draft, key: uid(), doors: Number(draft.doors), fold: draft.fold > draft.d ? { d: draft.fold } : undefined, shape: draft.doors > 0 ? 'cabinet' : draft.shape });
           const added = app.store.addCustom([template]);
-          if (added < 1) return added ? undefined : toast('Your library is full');
+          if (added < 0) return;
+          if (!added) return toast('That item is already in My furniture, or the library is full');
           draft = { ...blank };
           formOpen = false;
           app.render();
@@ -51,7 +52,7 @@ function importer(app) {
       if (!file) return;
       try {
         const count = app.store.addCustom(await readFurnitureFile(file, importOptions));
-        if (count >= 0) toast(count ? `${count} item(s) added to My furniture` : 'Your library is full');
+        if (count >= 0) toast(count ? `${count} item(s) added to My furniture` : 'Nothing new: these are already in My furniture, or the library is full');
       } catch (err) { toast(err.message); }
     },
   });
@@ -60,7 +61,7 @@ function importer(app) {
     h('p', { class: 'muted pad' }, 'JSON or CSV with name, width, depth, height (cm) and optional elevation, color, shape, doors. OBJ or STL 3D models up to 5,000 triangles.'),
     h('div', { class: 'grid' },
       selectField('Model units', importOptions.unit, [['mm', 'millimetres'], ['cm', 'centimetres'], ['m', 'metres']], (v) => { importOptions.unit = v; }),
-      selectField('Model up axis', importOptions.up, [['z', 'Z up (most CAD)'], ['y', 'Y up (most OBJ)']], (v) => { importOptions.up = v; })),
+      selectField('Model up axis', importOptions.up, [['z', 'Z up (CAD)'], ['y', 'Y up (OBJ)']], (v) => { importOptions.up = v; })),
     input,
     h('div', { class: 'row' }, button('Choose file', () => input.click(), { class: 'primary' }),
       button('CSV example', () => download('furniture-example.csv', 'name,width,depth,height,elevation,color,shape,doors\nBookcase,80,30,180,0,#b48153,shelves,0\nSideboard,140,45,75,0,#c49b71,cabinet,2\n', 'text/csv'))));

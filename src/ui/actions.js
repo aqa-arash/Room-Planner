@@ -23,10 +23,12 @@ export function createActions(app) {
     store.commit(before);
   }
 
+  const homes = new WeakMap();
+
   function insert(source, copy = false) {
     if (store.design.items.length >= LIMITS.items) return toast('Item limit reached');
     const f = copy ? { ...structuredClone(source), id: uid(), name: `${source.name} copy`.slice(0, 60), lock: false } : createItem(source);
-    if (!place(context(store.design), f)) return toast('No clear space. Move or remove an item first.');
+    if (!place(context(store.design), f, app.focus ?? app.viewCentre())) return toast('No clear space. Move or remove an item first.');
     app.selection = { kind: 'item', id: f.id };
     app.tab = 'furniture';
     app.setTool(null);
@@ -56,14 +58,36 @@ export function createActions(app) {
       if (f.lock) return;
       const moved = structuredClone(f);
       const others = { ...store.design, items: store.design.items.filter((g) => g.id !== f.id) };
-      if (!place(context(others), moved)) return toast('No clear space inside. Make some room first.');
+      if (!place(context(others), moved, [f.x, f.y])) return toast('No clear space inside. Make some room first.');
       store.change(() => { Object.assign(f, { x: moved.x, y: moved.y, rot: moved.rot }); });
+    },
+    /** Opens or closes every room door and cabinet door together. */
+    toggleAllDoors() {
+      const anyOpen = (d) => d.room.openings.some((o) => o.open) || d.items.some((f) => !f.lock && f.open?.some(Boolean));
+      const open = !anyOpen(store.design);
+      let stuck = 0;
+      store.change((d) => {
+        d.room.openings.filter((o) => o.type === 'door').forEach((o) => { o.open = open; });
+        for (const f of d.items.filter((g) => g.doors && !g.lock)) {
+          f.open = [];
+          for (let i = 0; open && i < f.doors; i++) {
+            if (swingBlocker(context(d), f, i)) stuck++;
+            else f.open[i] = true;
+          }
+        }
+      });
+      if (stuck) toast(`${stuck} cabinet door(s) stayed shut: something is in the way.`);
     },
     fold: (f) => !f.lock && editItem(f, toggleFold),
     rotate(f, deg) {
       if (f.lock) return;
       const before = store.begin();
-      const hit = rotateTo(context(store.design), f, deg);
+      // Turning back returns the item to where it was, even if it had to be eased off a wall.
+      const kept = homes.get(f);
+      const home = kept && kept.last[0] === f.x && kept.last[1] === f.y ? kept.home : [f.x, f.y];
+      let hit = rotateTo(context(store.design), f, deg, home);
+      if (hit) hit = rotateTo(context(store.design), f, deg);
+      homes.set(f, { home, last: [f.x, f.y] });
       if (hit) toast(`Blocked by ${hit}. Move it clear first.`);
       store.commit(before);
     },

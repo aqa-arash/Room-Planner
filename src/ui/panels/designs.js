@@ -15,9 +15,11 @@ function importer(app) {
         const incoming = schema.project(JSON.parse(await file.text()));
         app.confirm('Import designs?', `Adds ${incoming.designs.length} design(s) to your list. Nothing is replaced.`, 'Import', () => {
           const n = app.store.merge(incoming);
-          toast(`${n} design(s) imported`);
+          app.selection = null;
+          app.fit();
+          toast(n ? `${n} design(s) imported` : 'You already have all of these designs');
         });
-      } catch (err) { toast(err.message || 'Choose a valid planner backup.'); } finally { e.target.value = ''; }
+      } catch (err) { toast(err instanceof SyntaxError ? 'That file is not a valid planner backup.' : err.message); } finally { e.target.value = ''; }
     },
   });
 }

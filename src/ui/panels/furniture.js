@@ -15,7 +15,7 @@ function list(app) {
       : h('p', { class: 'notice' }, items.length ? 'No obvious overlaps.' : 'The room is empty. Use Add to place furniture.'),
     ...items.map((f) => button([swatch(f), h('span', {}, f.name + (f.lock ? ' • locked' : '')), h('span', { class: 'muted' }, `${app.alerts.has(f.id) ? '⚠ ' : ''}${sizeText(f)}`)],
       () => app.select({ kind: 'item', id: f.id }), { class: 'item' })),
-    items.length && h('div', { class: 'row pad' }, button('Clear furniture', () => app.confirm('Clear all furniture?', 'Walls, doors and other designs stay. You can undo this.', 'Clear', () => app.store.change((d) => { d.items = []; })), { class: 'danger' })),
+    items.length && h('div', { class: 'row pad' }, button('Clear furniture', () => app.confirm('Clear all furniture?', 'Locked items, walls, doors and other designs stay. You can undo this.', 'Clear', () => app.store.change((d) => { d.items = d.items.filter((f) => f.lock); })), { class: 'danger' })),
   ];
 }
 

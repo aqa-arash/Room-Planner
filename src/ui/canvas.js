@@ -32,8 +32,10 @@ export function createCanvas(app) {
       drawView(g, { design, ctx, camera: app.camera, width, height, zoom: app.zoom, pan: app.pan.map((n) => n * ratio), selection: app.selection });
     } else {
       if (!frame || frameId !== design.id) { frame = contentBounds(design, ctx); frameId = design.id; }
-      const scale = Math.min(width / (frame.w + 90), height / (frame.d + 90)) * app.zoom;
-      view = { scale, ox: width / 2 - (frame.x + frame.w / 2) * scale + app.pan[0] * ratio, oy: height / 2 - (frame.y + frame.d / 2) * scale + app.pan[1] * ratio };
+      // Leave the strip under the drawing toolbar free so the top wall can be tapped.
+      const inset = app.tool === 'draw' ? ($('drawbar').offsetHeight + 8) * ratio : 0;
+      const scale = Math.min(width / (frame.w + 90), (height - inset) / (frame.d + 90)) * app.zoom;
+      view = { scale, ox: width / 2 - (frame.x + frame.w / 2) * scale + app.pan[0] * ratio, oy: (height + inset) / 2 - (frame.y + frame.d / 2) * scale + app.pan[1] * ratio };
       drawPlan(g, { design, ctx, view, width, height, ratio, alerts: app.alerts, selection: app.selection, grid: app.grid, measure: app.tool === 'measure' ? app.measure : null, draft: app.tool === 'draw' ? app.draft : null });
     }
     drawHandles();
@@ -126,11 +128,17 @@ export function createCanvas(app) {
     const corners = [...room.walls.flatMap(walls.ends), ...(app.draft.first ? [app.draft.first] : [])];
     const corner = corners.find((c) => dist(c, p) < reach());
     if (corner) return [...corner];
-    for (const w of room.walls) {
-      const hit = project(p, ...walls.ends(w));
-      if (hit.distance < reach(10)) return hit.point.map(round);
-    }
     const step = app.grid ? 5 : 1;
+    for (const w of room.walls) {
+      const [a, b] = walls.ends(w);
+      const hit = project(p, a, b);
+      if (hit.distance >= reach(10)) continue;
+      // Along a straight wall, keep to the grid as well.
+      const axis = Math.abs(a[1] - b[1]) < 0.1 ? 0 : Math.abs(a[0] - b[0]) < 0.1 ? 1 : null;
+      const point = hit.point.map(round);
+      if (axis != null) point[axis] = clamp(Math.round(point[axis] / step) * step, Math.min(a[axis], b[axis]), Math.max(a[axis], b[axis]));
+      return point;
+    }
     const last = app.draft.last;
     if (last) {
       const angle = Math.atan2(p[1] - last[1], p[0] - last[0]);
@@ -296,9 +304,16 @@ export function createCanvas(app) {
       drag.hit.at = to;
     } else if (drag.hit?.kind === 'opening') {
       const o = design.room.openings.find((x) => x.id === drag.hit.id);
-      const wall = design.room.walls.find((w) => w.id === o.wallId);
-      const [a, b] = walls.ends(wall);
-      o.offset = snapGrid(clamp(project(toRoom([u, v]), a, b).t * dist(a, b) - drag.hit.grab, 0, dist(a, b) - o.width));
+      const p = toRoom([u, v]);
+      const away = (w) => project(p, ...walls.ends(w)).distance;
+      const current = design.room.walls.find((w) => w.id === o.wallId);
+      // Follow the finger onto another wall once it is clearly nearer and has room.
+      const target = design.room.walls.filter((w) => w !== current && walls.wallLength(w) >= o.width && away(w) + reach(10) < away(current))
+        .sort((a, b) => away(a) - away(b))[0] ?? current;
+      const [a, b] = walls.ends(target);
+      const grab = Math.min(drag.hit.grab, o.width);
+      const offset = walls.nearestOffset(design.room, target, o.width, snapGrid(project(p, a, b).t * dist(a, b) - grab), o.id);
+      if (offset != null) Object.assign(o, { wallId: target.id, offset });
     } else app.pan = [drag.pan[0] + dx, drag.pan[1] + dy];
     paint();
   };
@@ -320,6 +335,8 @@ export function createCanvas(app) {
       delete app.draft.hover;
       return app.render();
     }
+    // A plain tap or a pan says which room is being worked on.
+    if (done.hit !== undefined) app.focus = done.moved ? (done.item || done.hit ? app.focus : null) : toRoom([done.u, done.v]);
     if (done.drawing) return e.type === 'pointerup' && app.tool === 'draw' ? drawPoint(app.draft.hover) : paint();
     if (done.moved && (done.turn || done.stretch || done.item || done.hit?.kind === 'corner' || done.hit?.kind === 'opening')) store.commit(done.before);
     else app.render();
@@ -344,5 +361,8 @@ export function createCanvas(app) {
     app.render();
   }
 
-  return { paint, refit, setLastLength, busy: () => !!drag || !!pinch };
+  /** Room position at the middle of the plan view. */
+  const viewCentre = () => (view && !app.three ? toRoom([canvas.clientWidth / 2, canvas.clientHeight / 2]) : null);
+
+  return { paint, refit, setLastLength, viewCentre, busy: () => !!drag || !!pinch };
 }

@@ -11,11 +11,14 @@ function normalise(entry) {
   for (const [k, v] of Object.entries(entry)) out[ALIASES[k.toLowerCase()] ?? k.toLowerCase()] = v;
   for (const k of ['w', 'd', 'h', 'z', 'doors', 'drawers']) if (out[k] !== undefined && out[k] !== '') out[k] = Number(out[k]);
   if (out.z === '') delete out.z;
+  if (out.hingeright !== undefined) { out.hingeRight = out.hingeright; delete out.hingeright; }
+  for (const k of ['overlap', 'hingeRight']) if (typeof out[k] === 'string') out[k] = /^(true|yes|1)$/i.test(out[k]);
   return schema.template(out);
 }
 
 export function fromJSON(source) {
-  const data = JSON.parse(source);
+  let data;
+  try { data = JSON.parse(source); } catch { throw new Error('This is not valid JSON. Check for a missing quote or comma.'); }
   const entries = Array.isArray(data) ? data : data.furniture ?? [data];
   return entries.map(normalise);
 }

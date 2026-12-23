@@ -22,8 +22,10 @@ const app = {
 };
 app.actions = createActions(app);
 const canvas = createCanvas(app);
+app.viewCentre = canvas.viewCentre;
 
 app.render = () => {
+  $('drawbar').hidden = app.tool !== 'draw';
   canvas.paint();
   const panel = $('panel');
   const scroll = document.querySelector('aside').scrollTop;
@@ -40,18 +42,18 @@ app.render = () => {
   const pressed = { plan: !app.three, view: app.three, grid: app.grid, measure: app.tool === 'measure', draw: app.tool === 'draw', ...Object.fromEntries(Object.keys(PANELS).map((k) => [`tab-${k}`, app.tab === k])) };
   for (const [id, on] of Object.entries(pressed)) { $(id).classList.toggle('active', on); $(id).setAttribute('aria-pressed', on); }
   const { past, future } = store.stacks;
-  $('undo').disabled = !past.length;
+  $('undo').disabled = !past.length && !(app.tool === 'draw' && app.draft.first);
   $('redo').disabled = !future.length;
   $('designs').replaceChildren(...store.project.designs.map((d) => h('option', { value: d.id, selected: d.id === store.design.id }, d.name)));
   $('storage').textContent = store.saved ? '✓ Saved in this browser' : 'Not saved · export a backup';
-  const doors = store.design.room.openings.filter((o) => o.type === 'door');
-  $('doors').disabled = !doors.length;
-  $('doors').textContent = doors.some((o) => o.open) ? 'Close doors' : 'Open doors';
+  const cabinets = store.design.items.filter((f) => f.doors && !f.lock);
+  const roomDoors = store.design.room.openings.filter((o) => o.type === 'door');
+  $('doors').disabled = !roomDoors.length && !cabinets.length;
+  $('doors').textContent = roomDoors.some((o) => o.open) || cabinets.some((f) => f.open?.some(Boolean)) ? 'Close doors' : 'Open doors';
   const folding = foldable();
   $('fold').hidden = !folding;
   if (folding) $('fold').textContent = `${folding.folded ? 'Unfold' : 'Fold'} ${folding.name.toLowerCase()}`;
-  $('dining').disabled = !store.design.items.some((f) => f.shape === 'table');
-  $('drawbar').hidden = app.tool !== 'draw';
+  $('dining').hidden = !(store.design.items.some((f) => f.shape === 'table') && store.design.items.some((f) => f.type === 'chair'));
 };
 
 const foldable = () => {
@@ -82,11 +84,13 @@ app.setTool = (tool) => {
   app.render();
 };
 app.select = (selection) => {
+  if (!selection) app.focus = null;
   app.selection = selection;
   if (selection) app.tab = selection.kind === 'item' ? 'furniture' : 'room';
   app.render();
 };
 app.openDesign = (id) => {
+  app.focus = null;
   app.selection = null;
   app.tool = null;
   store.open(id);
@@ -97,8 +101,17 @@ app.confirm = (title, body, ok, onOk) => ask({ title, body, ok, onOk });
 const on = (id, fn) => { $(id).onclick = fn; };
 on('plan', () => { app.three = false; app.fit(); });
 on('view', () => { app.three = true; app.tool = null; app.selection = null; app.fit(); });
-on('undo', () => store.undo());
-on('redo', () => store.redo());
+/** Undo and redo while drawing also drop the half-drawn wall. */
+function history(step) {
+  if (app.tool === 'draw') {
+    const pending = app.draft.first && !app.draft.wallId;
+    app.draft = {};
+    if (pending && step === 'undo') return app.render();
+  }
+  store[step]();
+}
+on('undo', () => history('undo'));
+on('redo', () => history('redo'));
 on('add', () => { app.tab = 'add'; app.render(); if (innerWidth < 851) document.querySelector('aside').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
 on('fit', app.fit);
 on('plus', () => app.magnify(1.25));
@@ -113,11 +126,7 @@ on('draw-new', () => app.confirm('Start from a blank plan?', 'Removes the curren
   app.render();
 }));
 $('drawbar').onsubmit = (e) => { e.preventDefault(); canvas.setLastLength(parseNumber($('length').value)); $('length').value = ''; };
-on('doors', () => store.change((d) => {
-  const doors = d.room.openings.filter((o) => o.type === 'door');
-  const open = !doors.some((o) => o.open);
-  doors.forEach((o) => { o.open = open; });
-}));
+on('doors', () => app.actions.toggleAllDoors());
 on('fold', () => { const f = foldable(); if (f) app.actions.fold(f); });
 $('dining').onchange = (e) => { if (e.target.value !== '') app.actions.dining(Number(e.target.value)); e.target.value = ''; };
 for (const tab of Object.keys(PANELS)) {
@@ -129,9 +138,16 @@ for (const tab of Object.keys(PANELS)) {
   });
 }
 $('designs').onchange = (e) => app.openDesign(e.target.value);
+/** "Bedroom" gives "Bedroom v2", then "Bedroom v3". */
+function nextName(name, designs) {
+  const base = name.replace(/ v\d+$/, '').slice(0, 54);
+  let n = 2;
+  while (designs.some((d) => d.name === `${base} v${n}`)) n++;
+  return `${base} v${n}`;
+}
 on('save-copy', () => ask({
   title: 'Save a copy', body: 'Keeps this layout as it is now. You carry on editing the current design.', ok: 'Save',
-  value: `${store.design.name} v${store.project.designs.length + 1}`.slice(0, 60),
+  value: nextName(store.design.name, store.project.designs),
   onOk: (name) => toast(store.copyDesign(name) ? 'Copy saved' : 'Design limit reached'),
 }));
 on('help', () => ask({
@@ -150,7 +166,8 @@ on('help', () => ask({
 window.addEventListener('keydown', (e) => {
   if ($('modal').open || canvas.busy() || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (app.three) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? store.redo() : store.undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return history(e.shiftKey ? 'redo' : 'undo'); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); return history('redo'); }
   if (e.key === 'Escape') { app.selection = null; return app.setTool(null); }
   const f = app.actions.selected();
   // Toolbar buttons keep their own keys; only the item list and the plan edit the selection.

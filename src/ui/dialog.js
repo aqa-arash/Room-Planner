@@ -25,7 +25,7 @@ export function ask({ title, body, ok = 'OK', value, onOk = () => {}, cancel = t
   input,
   h('div', { class: 'row spaced pad' },
     cancel ? h('button', { type: 'button', onclick: () => modal.close() }, 'Cancel') : h('span'),
-    h('button', { class: 'primary' }, ok)));
+    h('button', { class: /^(Delete|Remove|Clear)/.test(ok) ? 'primary danger' : 'primary' }, ok)));
   modal.replaceChildren(form);
   modal.showModal();
   input?.select();

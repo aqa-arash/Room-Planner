@@ -181,6 +181,24 @@ export function freeOffset(room, wall, width) {
   return fits.length ? round((fits[0][0] + fits[0][1] - width) / 2) : null;
 }
 
+/** The allowed offset closest to `want` for an opening on a wall, or null when it cannot fit. */
+export function nearestOffset(room, wall, width, want, skipId) {
+  const taken = room.openings.filter((o) => o.wallId === wall.id && o.id !== skipId).sort((a, b) => a.offset - b.offset);
+  let from = 0, best = null;
+  for (const o of [...taken, { offset: wallLength(wall), width: 0 }]) {
+    const last = o.offset - width;
+    if (last >= from - 0.05) {
+      const at = clamp(want, from, Math.max(from, last));
+      if (best == null || Math.abs(at - want) < Math.abs(best - want)) best = at;
+    }
+    from = Math.max(from, o.offset + o.width);
+  }
+  return best == null ? null : round(best);
+}
+
+/** Whether an opening shares wall space with another one. */
+export const openingClash = (room, o) => room.openings.some((p) => p.id !== o.id && p.wallId === o.wallId && o.offset < p.offset + p.width - 0.1 && p.offset < o.offset + o.width - 0.1);
+
 /** Moves a corner; every wall sharing it follows. */
 export function moveCorner(room, from, to) {
   for (const w of room.walls) {
