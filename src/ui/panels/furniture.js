@@ -42,7 +42,7 @@ function editor(app, f) {
     f.fixture === 'radiator' ? h('p', { class: 'muted pad' }, 'Furniture in front of a radiator is flagged, not blocked.')
       : h('label', { class: 'pass' }, h('input', { type: 'checkbox', checked: f.overlap, disabled: off, onchange: (e) => app.store.change(() => { f.overlap = e.target.checked; }) }), 'Allow furniture overlap'),
     h('p', { class: 'muted' }, 'All measurements in cm. Walls always stop movement.'),
-    h('label', {}, 'Name', h('input', { value: f.name, maxLength: 60, disabled: off, onchange: (e) => app.store.change(() => { f.name = e.target.value.trim() || f.name; }) })),
+    h('label', {}, 'Name', h('input', { value: f.name, maxLength: 60, disabled: off, onchange: (e) => { const name = e.target.value.trim(); setTimeout(() => app.store.change(() => { f.name = name || f.name; })); } })),
     h('div', { class: 'grid' },
       numberField('Width', f.w, set('w'), { min: 1, disabled: off }),
       numberField('Depth', f.d, set('d'), { min: 1, disabled: off }),
@@ -57,6 +57,7 @@ function editor(app, f) {
       button('Duplicate', () => actions.insert(f, true)),
       button('Remove', actions.remove, { class: 'danger', disabled: off })),
     h('p', { class: `notice ${app.alerts.has(f.id) ? 'warn' : ''}` }, app.alerts.has(f.id) ? `Check clearance · ${app.alerts.get(f.id).join(', ')}` : `Footprint · ${round(b.w)} × ${round(b.d)} cm`),
+    app.alerts.get(f.id)?.some((a) => a === 'Wall' || a === 'Outside the room') && button('Move back into the room', () => actions.bringInside(f), { class: 'primary wide', disabled: off }),
     h('p', { class: 'muted' }, 'Arrow keys move 1 cm, Shift + arrows 10 cm.'),
   ];
 }

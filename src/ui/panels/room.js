@@ -9,12 +9,16 @@ const size = { width: 400, depth: 320, thickness: 12 };
 
 function addOpening(app, type, wall) {
   const room = app.store.design.room;
-  const target = wall ?? room.walls.reduce((a, b) => (!a || walls.wallLength(b) > walls.wallLength(a) ? b : a), null);
-  if (!target) return toast('Draw a wall first.');
+  if (!room.walls.length) return toast('Draw a wall first.');
   if (room.openings.length >= LIMITS.openings) return toast('Opening limit reached');
-  const o = walls.opening(type, target);
-  o.width = round(Math.min(o.width, walls.wallLength(target)));
-  o.offset = Math.max(0, o.offset);
+  let o = null;
+  for (const target of wall ? [wall] : [...room.walls].sort((a, b) => walls.wallLength(b) - walls.wallLength(a))) {
+    const candidate = walls.opening(type, target);
+    candidate.width = round(Math.min(candidate.width, walls.wallLength(target)));
+    const offset = walls.freeOffset(room, target, candidate.width);
+    if (offset != null) { o = { ...candidate, offset }; break; }
+  }
+  if (!o) return toast(`No free space for a ${type} ${wall ? 'on this wall' : 'on any wall'}.`);
   app.selection = { kind: 'opening', id: o.id };
   app.store.change((d) => { d.room.openings.push(o); walls.fitOpenings(d.room); });
 }

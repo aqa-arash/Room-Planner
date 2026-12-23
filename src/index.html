@@ -23,18 +23,18 @@
   <section>
     <div class="tools">
       <div class="tabs"><button id="plan">Floor plan</button><button id="view">3D view</button></div>
-      <div class="row"><button id="undo">↶ Undo</button><button id="redo">↷ Redo</button><button id="add" class="primary">＋ Add</button></div>
+      <div class="row edit"><button id="undo">↶ Undo</button><button id="redo">↷ Redo</button><button id="add" class="primary">＋ Add</button></div>
     </div>
     <div id="stage">
       <canvas id="c" aria-label="Room layout"></canvas>
       <form id="drawbar" class="row" hidden>
-        <input id="length" type="number" inputmode="decimal" min="5" step="0.1" placeholder="Last wall, cm" aria-label="Length of last wall in cm">
+        <input id="length" type="text" inputmode="decimal" placeholder="Last wall, cm" aria-label="Length of last wall in cm">
         <button>Set</button><button type="button" id="draw-new">Blank plan</button><button type="button" class="primary" id="draw-done">Done</button>
       </form>
       <div class="row" id="zoom"><button id="minus" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="plus" aria-label="Zoom in">+</button></div>
     </div>
     <div id="caption"></div>
-    <div class="tools">
+    <div class="tools edit">
       <div class="row">
         <button id="fold" hidden></button><button id="doors">Open doors</button>
         <select id="dining" aria-label="Dining presets"><option value="">Dining setup</option><option value="0">Tuck in</option><option value="2">Two seats</option><option value="4">Four seats</option></select>

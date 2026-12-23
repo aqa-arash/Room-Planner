@@ -1,6 +1,7 @@
 /** Bootstrap: holds view state and wires store, panels, toolbar and keyboard together. */
-import { $, h, button } from './ui/dom.js';
+import { $, h, parseNumber } from './ui/dom.js';
 import { Store } from './state/store.js';
+import { KEY } from './state/storage.js';
 import { createActions } from './ui/actions.js';
 import { createCanvas } from './ui/canvas.js';
 import { ask, toast } from './ui/dialog.js';
@@ -26,7 +27,12 @@ app.render = () => {
   canvas.paint();
   const panel = $('panel');
   const scroll = document.querySelector('aside').scrollTop;
+  // Rebuilding the panel must not throw keyboard users back to the top of the page.
+  const controls = () => [...panel.querySelectorAll('button,input,select,summary')];
+  const focused = controls().indexOf(document.activeElement);
   panel.replaceChildren(...PANELS[app.tab](app).flat().filter(Boolean));
+  if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
+  document.body.classList.toggle('viewing', app.three);
   document.querySelector('aside').scrollTop = scroll;
   const pressed = { plan: !app.three, view: app.three, grid: app.grid, measure: app.tool === 'measure', draw: app.tool === 'draw', ...Object.fromEntries(Object.keys(PANELS).map((k) => [`tab-${k}`, app.tab === k])) };
   for (const [id, on] of Object.entries(pressed)) { $(id).classList.toggle('active', on); $(id).setAttribute('aria-pressed', on); }
@@ -87,7 +93,7 @@ app.confirm = (title, body, ok, onOk) => ask({ title, body, ok, onOk });
 
 const on = (id, fn) => { $(id).onclick = fn; };
 on('plan', () => { app.three = false; app.fit(); });
-on('view', () => { app.three = true; app.tool = null; app.fit(); });
+on('view', () => { app.three = true; app.tool = null; app.selection = null; app.fit(); });
 on('undo', () => store.undo());
 on('redo', () => store.redo());
 on('add', () => { app.tab = 'add'; app.render(); if (innerWidth < 851) document.querySelector('aside').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
@@ -103,7 +109,7 @@ on('draw-new', () => app.confirm('Start from a blank plan?', 'Removes the curren
   app.draft = {};
   app.render();
 }));
-$('drawbar').onsubmit = (e) => { e.preventDefault(); canvas.setLastLength(Number($('length').value)); $('length').value = ''; };
+$('drawbar').onsubmit = (e) => { e.preventDefault(); canvas.setLastLength(parseNumber($('length').value)); $('length').value = ''; };
 on('doors', () => store.change((d) => {
   const doors = d.room.openings.filter((o) => o.type === 'door');
   const open = !doors.some((o) => o.open);
@@ -130,9 +136,8 @@ on('help', () => ask({
   body: h('ul', {}, [
     'Room: enter a rectangle’s size or draw walls, then add doors, windows, radiators and columns.',
     'Add: place furniture, create your own, or import JSON, CSV, OBJ or STL files.',
-    'Drag items in either view. Drag the background to pan the plan or rotate the 3D view.',
+    'Edit in the floor plan. The 3D view is for looking only: drag to turn it.',
     'Pinch with two fingers to zoom. On a selected item, drag ✥ to move, a corner point to resize and ↻ to rotate.',
-    'Pinch with two fingers to zoom. Drag a round point on a selected item to rotate it.',
     'Walls are solid. Allow overlap on an item to let it share space.',
     'Door swing, radiator and ceiling checks are warnings. Measure again before buying.',
     'Designs: keep several ideas, switch between them, and export a backup.',
@@ -141,10 +146,12 @@ on('help', () => ask({
 
 window.addEventListener('keydown', (e) => {
   if ($('modal').open || canvas.busy() || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (app.three) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? store.redo() : store.undo(); }
   if (e.key === 'Escape') { app.selection = null; return app.setTool(null); }
   const f = app.actions.selected();
-  if (!f || f.lock) return;
+  // Toolbar buttons keep their own keys; only the item list and the plan edit the selection.
+  if (!f || f.lock || (e.target.tagName === 'BUTTON' && !e.target.closest('aside'))) return;
   if (e.key === 'Delete' || e.key === 'Backspace') app.actions.remove();
   const vec = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
   if (vec) { e.preventDefault(); const k = e.shiftKey ? 10 : 1; app.actions.nudge(vec[0] * k, vec[1] * k); }
@@ -158,4 +165,6 @@ store.subscribe(() => {
 });
 new ResizeObserver(() => canvas.paint()).observe($('stage'));
 app.render();
-if (store.damaged) toast('Saved data could not be read. A copy was kept and a sample was opened.');
+store.onError = toast;
+window.addEventListener('storage', (e) => { if (e.key === KEY && !canvas.busy()) store.sync(); });
+if (store.damaged) toast(`Some saved data could not be read. ${store.backedUp ? 'The original was kept in this browser.' : 'It could not be copied, so export a backup now.'}`);

@@ -1,10 +1,10 @@
-/** Small software renderer: orthographic camera, z-buffer and a pick buffer. No dependencies. */
+/** Small software renderer: orthographic camera, z-buffer. No dependencies. */
 import { bounds } from '../core/geometry.js';
 import { doorSwing } from '../core/walls.js';
 import { localRect } from '../core/items.js';
 import { boxesFor } from './shapes.js';
 
-/** Builds flat-shaded triangles [p0, p1, p2, colour, light, pickId] for the scene. */
+/** Builds flat-shaded triangles [p0, p1, p2, colour, light] for the scene. */
 function scene({ design, ctx, camera, selection }) {
   const tris = [];
   const view = [Math.sin(camera.angle), Math.cos(camera.angle)];
@@ -93,7 +93,7 @@ function scene({ design, ctx, camera, selection }) {
   return tris;
 }
 
-/** Returns the pick buffer and the screen scale used, for dragging. */
+/** Draws the scene. View only: nothing here can be picked or edited. */
 export function drawView(g, state) {
   const { ctx, design, camera, width: W, height: H, zoom, pan } = state;
   const tris = scene(state);
@@ -104,13 +104,13 @@ export function drawView(g, state) {
   const radius = Math.max(200, Math.hypot(box.w, box.d));
   const scale = zoom * 0.95 * Math.min(W / radius, H / (radius * st + design.room.ceiling * ct));
   const image = g.createImageData(W, H), pixels = new Uint32Array(image.data.buffer);
-  const depth = new Float32Array(W * H).fill(-1e9), hit = new Uint16Array(W * H);
+  const depth = new Float32Array(W * H).fill(-1e9);
   const projectPoint = ([x, y, z]) => {
     x -= cx; y -= cy; z -= cz;
     const b = x * sa + y * ca;
     return [W / 2 + pan[0] + scale * (x * ca - y * sa), H / 2 + pan[1] + scale * (b * st - z * ct), b * ct + z * st];
   };
-  for (const [a, b, c, color, light, id] of tris) {
+  for (const [a, b, c, color, light] of tris) {
     const P = [projectPoint(a), projectPoint(b), projectPoint(c)];
     const rgb = parseInt(color, 16);
     const value = 0xff000000 | (Math.round((rgb & 255) * light) << 16) | (Math.round(((rgb >> 8) & 255) * light) << 8) | Math.round((rgb >> 16) * light);
@@ -129,16 +129,9 @@ export function drawView(g, state) {
       let z = zl + (start - l) * step;
       for (let x = start; x < Math.min(W, r); x++, z += step) {
         const i = y * W + x;
-        if (z > depth[i]) { depth[i] = z; pixels[i] = value; hit[i] = id; }
+        if (z > depth[i]) { depth[i] = z; pixels[i] = value; }
       }
     }
   }
   g.putImageData(image, 0, 0);
-  /** The room position under a canvas pixel, on the horizontal plane at height z. */
-  const unproject = ([px, py], z) => {
-    const u = (px - W / 2 - pan[0]) / scale, v = (py - H / 2 - pan[1]) / scale;
-    const b = (v + (z - cz) * ct) / st;
-    return [cx + u * ca + b * sa, cy - u * sa + b * ca];
-  };
-  return { hit, scale, project: projectPoint, unproject };
 }

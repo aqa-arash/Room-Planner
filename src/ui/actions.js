@@ -1,5 +1,5 @@
 /** User intentions on items, shared by panels, toolbar, canvas and keyboard. */
-import { context, place, blocker, swingBlocker, slide, hitsWall, rotateTo } from '../core/collision.js';
+import { context, place, blockerKeys, newBlocker, swingBlocker, slide, hitsWall, rotateTo } from '../core/collision.js';
 import { createItem, toggleFold, arrangeDining, footprint } from '../core/items.js';
 import { LIMITS } from '../core/schema.js';
 import { uid } from '../core/ids.js';
@@ -12,10 +12,10 @@ export function createActions(app) {
   /** Applies an edit to one item and rejects it if it creates a new collision. */
   function editItem(item, fn) {
     const before = store.begin();
-    const wasBlocked = blocker(context(store.design), item);
+    const known = blockerKeys(context(store.design), item);
     fn(item);
-    const blocked = blocker(context(store.design), item);
-    if (blocked && !wasBlocked) {
+    const blocked = newBlocker(context(store.design), item, known);
+    if (blocked) {
       store.restore(before);
       toast(`Blocked by ${blocked}. Move it clear first.`);
       return store.emit();
@@ -51,6 +51,14 @@ export function createActions(app) {
 
   return {
     selected, editItem, insert, remove, toggleDoor,
+    /** Moves a stray item to a free spot inside the room. */
+    bringInside(f) {
+      if (f.lock) return;
+      const moved = structuredClone(f);
+      const others = { ...store.design, items: store.design.items.filter((g) => g.id !== f.id) };
+      if (!place(context(others), moved)) return toast('No clear space inside. Make some room first.');
+      store.change(() => { Object.assign(f, { x: moved.x, y: moved.y, rot: moved.rot }); });
+    },
     fold: (f) => !f.lock && editItem(f, toggleFold),
     rotate(f, deg) {
       if (f.lock) return;

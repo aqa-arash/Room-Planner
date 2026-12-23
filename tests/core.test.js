@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rectangleRoom, findRooms, wallGeometry, addWall, setWallLength, wallLength, opening } from '../src/core/walls.js';
+import { rectangleRoom, findRooms, wallGeometry, addWall, setWallLength, wallLength, opening, freeOffset } from '../src/core/walls.js';
 import { context, blocker, issues, slide, place, swingBlocker, rotateTo, resize } from '../src/core/collision.js';
 import { createItem, toggleFold, itemBounds, setBoundsPosition } from '../src/core/items.js';
 import { CATALOG } from '../src/core/catalog.js';
@@ -149,4 +149,46 @@ test('corner resize keeps the opposite corner fixed and stops at walls', () => {
   Object.assign(f, { x: 200, y: 150, w: 100, d: 50 });
   resize(context(d), f, [225, 100], [1, 1], [165, 220]);
   assert.deepEqual([f.w, f.d], [120, 60]);
+});
+
+test('a turned item cannot be dragged through a wall', () => {
+  for (const rot of [0, 15, 45, 110]) {
+    const d = design(450, 380), f = make('sofa');
+    Object.assign(f, { x: 220, y: 200, rot });
+    d.items.push(f);
+    for (let i = 1; i <= 40; i++) slide(context(d), f, 220 + i * 8, 200);
+    const b = itemBounds(f);
+    assert.ok(b.x + b.w <= 450.2, `${rot}: ${b.x + b.w}`);
+  }
+});
+
+test('overlapping furniture does not unlock walls, and a stray item can come back', () => {
+  const d = design(450, 380), sofa = at(make('sofa'), 100, 100), chair = at(make('dining-table'), 120, 110);
+  d.items.push(sofa, chair);
+  for (let i = 1; i <= 60; i++) slide(context(d), sofa, sofa.x + 10, sofa.y);
+  assert.ok(itemBounds(sofa).x + sofa.w <= 450.2);
+  Object.assign(sofa, { x: 800, y: 100 });
+  slide(context(d), sofa, 220, 250);
+  assert.deepEqual([sofa.x, sofa.y], [220, 250]);
+});
+
+test('walls split where they cross or touch, so outlines close', () => {
+  const room = { ceiling: 250, walls: [], openings: [] };
+  addWall(room, [200, 0], [200, 300]);
+  addWall(room, [200, 0], [0, 0]);
+  addWall(room, [0, 0], [0, 300]);
+  addWall(room, [0, 300], [400, 300]);
+  assert.equal(findRooms(room.walls).length, 1);
+  const cross = rectangleRoom(400, 300);
+  addWall(cross, [200, -50], [200, 350]);
+  addWall(cross, [-50, 150], [450, 150]);
+  assert.equal(findRooms(cross.walls).length, 4);
+});
+
+test('a second opening does not land on the first', () => {
+  const room = rectangleRoom(400, 300);
+  room.openings.push(opening('door', room.walls[0]));
+  const offset = freeOffset(room, room.walls[0], 120);
+  const door = room.openings[0];
+  assert.ok(offset + 120 <= door.offset || offset >= door.offset + door.width);
 });

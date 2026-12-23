@@ -15,12 +15,18 @@ export function h(tag, props = {}, ...children) {
 export const $ = (id) => document.getElementById(id);
 export const button = (label, onclick, props = {}) => h('button', { type: 'button', onclick, ...props }, label);
 
-export function numberField(label, value, onchange, { min = 0, max = 2000, step = 0.1, disabled = false } = {}) {
+/** Accepts a decimal comma as well as a point; NaN when it is not a number. */
+export const parseNumber = (text) => (text.trim() ? Number(text.trim().replace(',', '.')) : NaN);
+
+export function numberField(label, value, onchange, { min = 0, max = 2000, disabled = false } = {}) {
   return h('label', {}, label, h('input', {
-    type: 'number', inputMode: 'decimal', value: Math.round(value * 10) / 10, min, max, step, disabled,
+    type: 'text', inputMode: 'decimal', value: Math.round(value * 10) / 10, disabled,
     onchange: (e) => {
-      const v = e.target.valueAsNumber;
-      onchange(Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : value);
+      const v = parseNumber(e.target.value);
+      const next = Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : value;
+      e.target.value = Math.round(next * 10) / 10;
+      // Apply after focus has moved on, so rebuilding the panel can keep it there.
+      setTimeout(() => onchange(next));
     },
   }));
 }

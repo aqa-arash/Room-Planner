@@ -18,15 +18,32 @@ export function hitsWall(ctx, polys) {
 }
 
 /** True when rooms exist but the item's centre is in none of them. */
-function outside(ctx, f) {
+export function outside(ctx, f) {
   return ctx.rooms.length > 0 && !ctx.rooms.some((r) => pointInPolygon([f.x, f.y], r.polygon));
 }
 
-/** Name of whatever stops the item being where it is, or null. */
-export function blocker(ctx, f) {
+/** Everything the item currently intersects, one entry per wall or item. */
+export function blockers(ctx, f) {
   const boxes = parts(f);
-  if (hitsWall(ctx, boxes)) return 'a wall';
-  return ctx.design.items.find((g) => solid(f, g) && hits(boxes, parts(g)))?.name ?? null;
+  return [
+    ...ctx.shapes.filter((s) => boxes.some((p) => overlaps(p, s.quad))).map((s) => ({ key: `wall:${s.wall.id}`, name: 'a wall' })),
+    ...ctx.design.items.filter((g) => solid(f, g) && hits(boxes, parts(g))).map((g) => ({ key: g.id, name: g.name })),
+  ];
+}
+
+/** Name of whatever stops the item being where it is, or null. */
+export const blocker = (ctx, f) => blockers(ctx, f)[0]?.name ?? null;
+
+/** Name of something the item hits now that is not in `known`, or null. */
+export const newBlocker = (ctx, f, known) => blockers(ctx, f).find((b) => !known.has(b.key))?.name ?? null;
+export const blockerKeys = (ctx, f) => new Set(blockers(ctx, f).map((b) => b.key));
+
+/** Rounds to 0.1 cm unless rounding itself would create an overlap. */
+function settle(f, keys, blocked) {
+  const exact = Object.fromEntries(keys.map((k) => [k, f[k]]));
+  for (const k of keys) f[k] = round(f[k]);
+  if (blocked()) Object.assign(f, exact);
+  return f;
 }
 
 /** Name of whatever a cabinet door would swing into, or null. */
@@ -65,10 +82,13 @@ export function issues(ctx) {
 
 /**
  * Moves towards a target and stops at the first contact, sliding along the free axis.
- * An item that already collides moves freely so it can be rescued.
+ * Things it already overlaps are ignored so it can be pulled clear; everything else stays solid.
+ * An item outside every room moves freely so it can always be brought back.
  */
 export function slide(ctx, f, x, y) {
-  if (blocker(ctx, f)) return Object.assign(f, { x: round(x), y: round(y) });
+  if (outside(ctx, f)) return Object.assign(f, { x: round(x), y: round(y) });
+  const known = blockerKeys(ctx, f);
+  const blocked = () => !!newBlocker(ctx, f, known) || outside(ctx, f);
   const steps = Math.max(1, Math.ceil(Math.max(Math.abs(x - f.x), Math.abs(y - f.y)) / 3));
   // Advance from the current position each step, so a blocked axis can never jump past an obstacle.
   const delta = { x: (x - f.x) / steps, y: (y - f.y) / steps };
@@ -76,17 +96,17 @@ export function slide(ctx, f, x, y) {
     for (const axis of ['x', 'y']) {
       const before = f[axis], goal = before + delta[axis];
       f[axis] = goal;
-      if (!blocker(ctx, f)) continue;
+      if (!blocked()) continue;
       let lo = before, hi = goal;
       while (Math.abs(hi - lo) > 0.05) {
         f[axis] = (lo + hi) / 2;
-        if (blocker(ctx, f)) hi = f[axis];
+        if (blocked()) hi = f[axis];
         else lo = f[axis];
       }
       f[axis] = lo;
     }
   }
-  return Object.assign(f, { x: round(f.x), y: round(f.y) });
+  return settle(f, ['x', 'y'], blocked);
 }
 
 /** Stands a radiator against a wall: under a window if there is one, else on the longest wall. */
@@ -114,16 +134,16 @@ function placeOnWall(ctx, f) {
  */
 export function rotateTo(ctx, f, deg, centre = [f.x, f.y]) {
   const before = { x: f.x, y: f.y, rot: f.rot };
-  const wasBlocked = blocker(ctx, f);
+  const known = blockerKeys(ctx, f);
   Object.assign(f, { x: centre[0], y: centre[1], rot: ((deg % 360) + 360) % 360 });
-  const hit = blocker(ctx, f);
-  if (!hit || wasBlocked) return null;
+  const hit = newBlocker(ctx, f, known);
+  if (!hit) return null;
   const limit = Math.max(f.w, f.d) / 2;
   for (let r = 1; r <= limit; r += 1) {
     for (let k = 0; k < 16; k++) {
       f.x = round(centre[0] + r * Math.cos((k * Math.PI) / 8));
       f.y = round(centre[1] + r * Math.sin((k * Math.PI) / 8));
-      if (!blocker(ctx, f)) return null;
+      if (!newBlocker(ctx, f, known) && !outside(ctx, f)) return null;
     }
   }
   Object.assign(f, before);
@@ -136,28 +156,32 @@ export function rotateTo(ctx, f, deg, centre = [f.x, f.y]) {
  */
 export function resize(ctx, f, anchor, sign, point, step = 1) {
   const local = rotate([point[0] - anchor[0], point[1] - anchor[1]], -f.rot);
-  const free = !!blocker(ctx, f);
+  const known = blockerKeys(ctx, f);
+  const blocked = () => !!newBlocker(ctx, f, known);
   const apply = (w, d) => {
     const [dx, dy] = rotate([(sign[0] * w) / 2, (sign[1] * d) / 2], f.rot);
     Object.assign(f, { w, d, x: anchor[0] + dx, y: anchor[1] + dy });
   };
   ['w', 'd'].forEach((key, i) => {
     const from = f[key];
-    const goal = clamp(Math.round((local[i] * sign[i]) / step) * step, Math.min(5, from), 2000);
+    // A side the finger has not really moved along keeps its exact size.
+    const wanted = local[i] * sign[i];
+    const goal = Math.abs(wanted - from) < step ? from : clamp(Math.round(wanted / step) * step, Math.min(5, from), 2000);
     const set = (v) => apply(key === 'w' ? v : f.w, key === 'd' ? v : f.d);
     set(goal);
-    if (free || !blocker(ctx, f)) return;
+    if (!blocked()) return;
     let lo = from, hi = goal;
     while (Math.abs(hi - lo) > 0.1) {
       const mid = (lo + hi) / 2;
       set(mid);
-      if (blocker(ctx, f)) hi = mid;
+      if (blocked()) hi = mid;
       else lo = mid;
     }
     set(Math.floor(lo * 10) / 10);
-    if (blocker(ctx, f)) set(from);
+    if (blocked()) set(lo);
+    if (blocked()) set(from);
   });
-  Object.assign(f, { w: round(f.w), d: round(f.d), x: round(f.x), y: round(f.y) });
+  settle(f, ['w', 'd', 'x', 'y'], blocked);
 }
 
 /** Finds a free spot for a new item. Mutates f and returns whether it succeeded. */

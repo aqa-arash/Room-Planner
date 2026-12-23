@@ -23,7 +23,8 @@ function customForm(app) {
         e.preventDefault();
         try {
           const template = schema.template({ ...draft, key: uid(), doors: Number(draft.doors), fold: draft.fold > draft.d ? { d: draft.fold } : undefined, shape: draft.doors > 0 ? 'cabinet' : draft.shape });
-          if (!app.store.addCustom([template])) return toast('Your library is full');
+          const added = app.store.addCustom([template]);
+          if (added < 1) return added ? undefined : toast('Your library is full');
           draft = { ...blank };
           formOpen = false;
           app.render();
@@ -50,7 +51,7 @@ function importer(app) {
       if (!file) return;
       try {
         const count = app.store.addCustom(await readFurnitureFile(file, importOptions));
-        toast(count ? `${count} item(s) added to My furniture` : 'Your library is full');
+        if (count >= 0) toast(count ? `${count} item(s) added to My furniture` : 'Your library is full');
       } catch (err) { toast(err.message); }
     },
   });

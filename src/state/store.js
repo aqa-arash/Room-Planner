@@ -1,5 +1,5 @@
 /** Owns the project, undo history and persistence. All edits go through here. */
-import { FORMAT, LIMITS, newDesign } from '../core/schema.js';
+import { FORMAT, LIMITS, newDesign, design as validate } from '../core/schema.js';
 import { sampleDesign } from '../core/sample.js';
 import { uid } from '../core/ids.js';
 import { load, save } from './storage.js';
@@ -9,8 +9,10 @@ const snapshot = (d) => JSON.stringify({ room: d.room, items: d.items });
 
 export class Store {
   constructor() {
-    const { project, damaged } = load();
+    const { project, damaged, backedUp } = load();
     this.damaged = !!damaged;
+    this.backedUp = !!backedUp;
+    this.onError = () => {};
     const first = project ? null : sampleDesign();
     this.project = project ?? { format: FORMAT, version: 1, activeId: first.id, designs: [first], custom: [] };
     this.history = new Map();
@@ -26,11 +28,33 @@ export class Store {
   }
   subscribe(fn) { this.listeners.push(fn); }
   emit() { this.listeners.forEach((fn) => fn()); }
-  persist() { this.saved = save(this.project); this.emit(); }
+  persist() {
+    this.saved = save(this.project);
+    this.emit();
+    if (!this.saved) this.onError('Not saved: browser storage is full or blocked. Export a backup.');
+  }
+  /** Picks up edits made in another tab, so this one never overwrites them with stale data. */
+  sync() {
+    const { project } = load();
+    if (!project) return;
+    const active = this.project.activeId;
+    this.project = project;
+    if (project.designs.some((d) => d.id === active)) project.activeId = active;
+    this.history.clear();
+    this.emit();
+  }
 
   /** Records an undo step if the design differs from `before`. */
   commit(before) {
     if (before === snapshot(this.design)) return this.emit();
+    // Never keep a change that would be refused when the page is next loaded.
+    try {
+      validate(this.design);
+    } catch (err) {
+      this.restore(before);
+      this.emit();
+      return this.onError(`Change undone: ${err.message.toLowerCase()} or over the limit.`);
+    }
     this.stacks.past.push(before);
     if (this.stacks.past.length > HISTORY) this.stacks.past.shift();
     this.stacks.future = [];
@@ -59,9 +83,14 @@ export class Store {
   addDesign(design, activate = true) {
     if (this.full()) return false;
     this.project.designs.push(design);
+    const previous = this.project.activeId;
     if (activate) this.project.activeId = design.id;
     this.persist();
-    return true;
+    if (this.saved) return true;
+    this.project.designs.pop();
+    this.project.activeId = previous;
+    this.emit();
+    return false;
   }
   copyDesign(name, source = this.design, activate = false) {
     return this.addDesign({ ...structuredClone(source), id: uid(), name, updated: Date.now() }, activate);
@@ -78,9 +107,13 @@ export class Store {
   }
   addCustom(templates) {
     const room = LIMITS.custom - this.custom.length;
-    this.custom.push(...templates.slice(0, room));
+    const count = Math.min(room, templates.length);
+    this.custom.push(...templates.slice(0, count));
     this.persist();
-    return Math.min(room, templates.length);
+    if (this.saved || !count) return count;
+    this.custom.splice(-count);
+    this.emit();
+    return -1;
   }
   removeCustom(key) { this.project.custom = this.custom.filter((t) => t.key !== key); this.persist(); }
   /** Imported designs are added alongside; nothing existing is replaced. */

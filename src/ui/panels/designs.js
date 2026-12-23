@@ -11,7 +11,7 @@ function importer(app) {
       try {
         const file = e.target.files[0];
         if (!file) return;
-        if (file.size > 10_000_000) throw new Error('File is larger than 10 MB');
+        if (file.size > 50_000_000) throw new Error('File is larger than 50 MB');
         const incoming = schema.project(JSON.parse(await file.text()));
         app.confirm('Import designs?', `Adds ${incoming.designs.length} design(s) to your list. Nothing is replaced.`, 'Import', () => {
           const n = app.store.merge(incoming);
@@ -33,7 +33,7 @@ export function designsPanel(app) {
       h('p', { class: 'muted' }, `${new Date(d.updated).toLocaleString()} · ${d.items.length} items`),
       h('div', { class: 'row pad' },
         !current && button('Open', () => app.openDesign(d.id), { class: 'primary' }),
-        button('Duplicate', () => store.copyDesign(`${d.name} copy`.slice(0, 60), d) || toast('Design limit reached')),
+        button('Duplicate', () => store.copyDesign(`${d.name} copy`.slice(0, 60), d) || (store.full() && toast('Design limit reached'))),
         button('Rename', () => ask({ title: 'Rename design', value: d.name, ok: 'Rename', onOk: (name) => store.rename(d.id, name) })),
         store.project.designs.length > 1 && button('Delete', () => app.confirm('Delete design?', `${d.name} cannot be recovered.`, 'Delete', () => { app.selection = null; store.remove(d.id); }), { class: 'danger' })));
   };

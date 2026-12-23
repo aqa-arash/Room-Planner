@@ -130,13 +130,55 @@ export function splitAt(room, point, skipId) {
   }
 }
 
+/** Where segment ab crosses the inside of a wall, or null. */
+function crossing(a, b, wall) {
+  const [c, d] = ends(wall);
+  const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]];
+  const cross = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(cross) < EPS) return null;
+  const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / cross;
+  const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / cross;
+  return t > 0 && t < 1 && u > 0 && u < 1 ? [round(a[0] + r[0] * t), round(a[1] + r[1] * t)] : null;
+}
+
+/** Adds a wall, broken wherever it meets or crosses others. Returns the last piece. */
 export function addWall(room, a, b, t = 10) {
   if (dist(a, b) < 5) return null;
-  const wall = { id: uid(), x1: round(a[0]), y1: round(a[1]), x2: round(b[0]), y2: round(b[1]), t };
+  a = a.map(round);
+  b = b.map(round);
   splitAt(room, a);
   splitAt(room, b);
-  room.walls.push(wall);
-  return wall;
+  const crossings = room.walls.map((w) => crossing(a, b, w)).filter(Boolean);
+  for (const point of crossings) splitAt(room, point);
+  const between = [...room.walls.flatMap(ends), ...crossings]
+    .map((p) => ({ p, hit: project(p, a, b) }))
+    .filter(({ p, hit }) => hit.distance <= 1 && dist(p, a) > 2 && dist(p, b) > 2)
+    .sort((m, n) => m.hit.t - n.hit.t);
+  const points = [a];
+  for (const { p } of between) if (dist(p, points.at(-1)) > 2) points.push(p);
+  points.push(b);
+  let last = null;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [p, q] = [points[i], points[i + 1]];
+    const same = room.walls.find((w) => ends(w).every((e) => dist(e, p) < 1 || dist(e, q) < 1) && dist(...ends(w)) > 2);
+    last = same ?? { id: uid(), x1: p[0], y1: p[1], x2: q[0], y2: q[1], t };
+    if (!same) room.walls.push(last);
+  }
+  return last;
+}
+
+/** First offset on the wall where an opening of this width overlaps no other, or null. */
+export function freeOffset(room, wall, width) {
+  const taken = room.openings.filter((o) => o.wallId === wall.id).sort((a, b) => a.offset - b.offset);
+  const gaps = [];
+  let from = 0;
+  for (const o of taken) {
+    gaps.push([from, o.offset]);
+    from = Math.max(from, o.offset + o.width);
+  }
+  gaps.push([from, wallLength(wall)]);
+  const fits = gaps.filter(([lo, hi]) => hi - lo >= width).sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+  return fits.length ? round((fits[0][0] + fits[0][1] - width) / 2) : null;
 }
 
 /** Moves a corner; every wall sharing it follows. */

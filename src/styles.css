@@ -84,3 +84,6 @@ dialog li{margin:6px 0}
 dialog input{width:100%;margin-top:12px}
 :focus-visible{outline:2px solid var(--pine);outline-offset:2px}
 @media(max-width:850px){#designs{max-width:140px;font-size:12px;padding:8px}}
+dialog{overflow:auto;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)}
+.viewing aside,.viewing .edit{display:none}
+.viewing main{grid-template-columns:minmax(0,1fr)}

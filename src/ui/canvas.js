@@ -6,13 +6,14 @@ import * as walls from '../core/walls.js';
 import { clamp, dist, pointInPolygon, project, round } from '../core/geometry.js';
 import { drawPlan, contentBounds } from '../render/plan.js';
 import { drawView } from '../render/view3d.js';
+import { LIMITS } from '../core/schema.js';
 import { toast } from './dialog.js';
 
 export function createCanvas(app) {
   const canvas = $('c');
   const g = canvas.getContext('2d');
   const { store } = app;
-  let drag = null, view = null, picking = null, ratio = 1;
+  let drag = null, view = null, ratio = 1;
   const pointers = new Map();
   let pinch = null;
   // The plan's framing is frozen between fits so the drawing does not jump while editing.
@@ -28,7 +29,7 @@ export function createCanvas(app) {
     const ctx = context(design);
     app.alerts = issues(ctx);
     if (app.three) {
-      picking = drawView(g, { design, ctx, camera: app.camera, width, height, zoom: app.zoom, pan: app.pan.map((n) => n * ratio), selection: app.selection });
+      drawView(g, { design, ctx, camera: app.camera, width, height, zoom: app.zoom, pan: app.pan.map((n) => n * ratio), selection: app.selection });
     } else {
       if (!frame || frameId !== design.id) { frame = contentBounds(design, ctx); frameId = design.id; }
       const scale = Math.min(width / (frame.w + 90), height / (frame.d + 90)) * app.zoom;
@@ -47,10 +48,8 @@ export function createCanvas(app) {
    */
   function handles() {
     const f = app.actions.selected();
-    if (!f || f.lock || app.tool) return null;
-    const toScreen = app.three
-      ? (p) => picking.project([...p, f.z + f.h])
-      : ([x, y]) => [x * view.scale + view.ox, y * view.scale + view.oy];
+    if (!f || f.lock || app.tool || app.three) return null;
+    const toScreen = ([x, y]) => [x * view.scale + view.ox, y * view.scale + view.oy];
     const centre = toScreen([f.x, f.y]);
     const away = (p, extra, min = 0) => {
       const len = Math.hypot(p[0] - centre[0], p[1] - centre[1]) || 1;
@@ -94,9 +93,6 @@ export function createCanvas(app) {
     }
   }
 
-  /** Room position under a screen point, at the height of the item being edited. */
-  const roomAt = ([u, v], f) => (app.three ? picking.unproject([u * ratio, v * ratio], f.z + f.h) : toRoom([u, v]));
-
   /** The nearest touch point within finger reach, if any. */
   function grabHandle([u, v]) {
     const set = handles();
@@ -115,8 +111,9 @@ export function createCanvas(app) {
     if (drag?.stretch) return `${drag.stretch.name} · ${drag.stretch.w} × ${drag.stretch.d} cm`;
     if (drag?.turn) return `${drag.turn.name} · ${Math.round(drag.turn.rot)}°`;
     if (drag?.item) return `${drag.item.name} · X ${round(drag.item.x)} · Y ${round(drag.item.y)} cm (centre)`;
+    if (app.three) return 'View only. Drag to turn the camera, pinch to zoom. Edit in Floor plan.';
     if (app.actions.selected()) return 'Drag ✥ to move, a corner point to resize, ↻ to rotate. Pinch to zoom.';
-    return app.three ? 'Drag furniture to move it. Drag empty space to orbit. Pinch to zoom.' : 'Drag furniture, walls’ corners or doors. Drag empty space to pan. Pinch to zoom.';
+    return 'Drag furniture, walls’ corners or doors. Drag empty space to pan. Pinch to zoom.';
   }
 
   const screen = (e) => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
@@ -150,10 +147,11 @@ export function createCanvas(app) {
     const { draft } = app;
     if (!draft.last) Object.assign(draft, { first: point, last: point });
     else {
+      if (store.design.room.walls.length >= LIMITS.walls) return toast(`Limit of ${LIMITS.walls} walls reached.`);
       let wallId = null;
       const before = draft.last;
       store.change((d) => { wallId = walls.addWall(d.room, before, point, 12)?.id; });
-      if (!wallId) return;
+      if (!store.design.room.walls.some((w) => w.id === wallId)) return;
       Object.assign(draft, { last: point, wallId });
       if (dist(point, draft.first) < 1) return app.setTool(null);
     }
@@ -210,7 +208,7 @@ export function createCanvas(app) {
 
   function turnItem(point) {
     const f = drag.turn;
-    const p = roomAt(point, f);
+    const p = toRoom(point);
     let deg = drag.rot + ((Math.atan2(p[1] - drag.centre[1], p[0] - drag.centre[0]) - drag.angle) * 180) / Math.PI;
     // Gentle snap to every 15 degrees.
     const step = Math.round(deg / 15) * 15;
@@ -228,6 +226,11 @@ export function createCanvas(app) {
     if (drag || pinch || pointers.size > 2) return;
     // Remembered so a second finger can undo whatever the first one started.
     const prior = { selection: app.selection, tab: app.tab, measure: [...app.measure] };
+    // The 3D view is for looking only: one finger turns the camera and nothing else.
+    if (app.three) {
+      drag = { id: e.pointerId, u, v, camera: { ...app.camera }, prior };
+      return;
+    }
     if (app.tool === 'draw') {
       app.draft.hover = snap(toRoom([u, v]));
       drag = { id: e.pointerId, drawing: true, prior };
@@ -241,7 +244,7 @@ export function createCanvas(app) {
     }
     const grip = grabHandle([u, v]);
     if (grip) {
-      const f = grip.item, p = roomAt([u, v], f);
+      const f = grip.item, p = toRoom([u, v]);
       const base = { id: e.pointerId, u, v, before: store.begin(), prior };
       if (grip.type === 'move') drag = { ...base, item: f, from: [f.x, f.y], hit: { kind: 'item', id: f.id } };
       else if (grip.type === 'rotate') drag = { ...base, turn: f, centre: [f.x, f.y], rot: f.rot, angle: Math.atan2(p[1] - f.y, p[0] - f.x) };
@@ -252,12 +255,7 @@ export function createCanvas(app) {
       }
       return paint();
     }
-    let hit;
-    if (app.three) {
-      const index = picking.hit[Math.floor(v * ratio) * canvas.width + Math.floor(u * ratio)];
-      const item = store.design.items[index - 1];
-      hit = item ? { kind: 'item', id: item.id } : null;
-    } else hit = hitPlan(toRoom([u, v]));
+    const hit = hitPlan(toRoom([u, v]));
     app.selection = hit && { kind: hit.kind === 'corner' ? 'wall' : hit.kind, id: hit.id };
     if (hit) app.tab = hit.kind === 'item' ? 'furniture' : 'room';
     const item = hit?.kind === 'item' ? store.design.items.find((f) => f.id === hit.id) : null;
@@ -280,33 +278,27 @@ export function createCanvas(app) {
     if (drag.turn) return turnItem([u, v]);
     if (drag.measuring) return;
     if (drag.stretch) {
-      const q = roomAt([u, v], drag.stretch);
+      const q = toRoom([u, v]);
       resize(context(store.design), drag.stretch, drag.anchor, drag.sign, [q[0] + drag.offset[0], q[1] + drag.offset[1]], app.grid ? 5 : 1);
       return paint();
     }
     const design = store.design;
     const snapGrid = (n) => (app.grid ? Math.round(n / 5) * 5 : round(n));
-    if (drag.item) {
-      let X = (dx * ratio) / view?.scale, Y = (dy * ratio) / view?.scale;
-      if (app.three) {
-        const p = (dx * ratio) / picking.scale, q = (dy * ratio) / (picking.scale * Math.sin(app.camera.tilt));
-        const a = app.camera.angle;
-        X = p * Math.cos(a) + q * Math.sin(a);
-        Y = -p * Math.sin(a) + q * Math.cos(a);
-      }
-      slide(context(design), drag.item, snapGrid(drag.from[0] + X), snapGrid(drag.from[1] + Y));
-    } else if (!app.three && drag.hit?.kind === 'corner') {
+    if (app.three) {
+      app.camera.angle = drag.camera.angle - dx * 0.01;
+      app.camera.tilt = clamp(drag.camera.tilt + dy * 0.008, 0.25, 1.56);
+    } else if (drag.item) {
+      // Snap the distance moved, not the position, so an item flush to a wall stays flush.
+      slide(context(design), drag.item, drag.from[0] + snapGrid((dx * ratio) / view.scale), drag.from[1] + snapGrid((dy * ratio) / view.scale));
+    } else if (drag.hit?.kind === 'corner') {
       const to = toRoom([u, v]).map(snapGrid);
       walls.moveCorner(design.room, drag.hit.at, to);
       drag.hit.at = to;
-    } else if (!app.three && drag.hit?.kind === 'opening') {
+    } else if (drag.hit?.kind === 'opening') {
       const o = design.room.openings.find((x) => x.id === drag.hit.id);
       const wall = design.room.walls.find((w) => w.id === o.wallId);
       const [a, b] = walls.ends(wall);
       o.offset = snapGrid(clamp(project(toRoom([u, v]), a, b).t * dist(a, b) - drag.hit.grab, 0, dist(a, b) - o.width));
-    } else if (app.three) {
-      app.camera.angle = drag.camera.angle - dx * 0.01;
-      app.camera.tilt = clamp(drag.camera.tilt + dy * 0.008, 0.25, 1.56);
     } else app.pan = [drag.pan[0] + dx, drag.pan[1] + dy];
     paint();
   };
@@ -321,6 +313,13 @@ export function createCanvas(app) {
     if (!drag || drag.id !== e.pointerId) return;
     const done = drag;
     drag = null;
+    // The system took the gesture away (a call, a swipe from the edge): undo it.
+    if (e.type === 'pointercancel') {
+      if (done.before) store.restore(done.before);
+      Object.assign(app, done.prior);
+      delete app.draft.hover;
+      return app.render();
+    }
     if (done.drawing) return e.type === 'pointerup' && app.tool === 'draw' ? drawPoint(app.draft.hover) : paint();
     if (done.moved && (done.turn || done.stretch || done.item || done.hit?.kind === 'corner' || done.hit?.kind === 'opening')) store.commit(done.before);
     else app.render();
@@ -332,9 +331,12 @@ export function createCanvas(app) {
   function setLastLength(length) {
     const { draft } = app;
     const wall = store.design.room.walls.find((w) => w.id === draft.wallId);
-    if (!wall || !(length >= 5)) return toast('Draw a wall first, then type its length.');
+    if (!wall) return toast('Draw a wall first, then type its length.');
+    if (!(length >= 5 && length <= 5000)) return toast('Enter a length from 5 to 5000 cm.');
     const [a, b] = walls.ends(wall), len = dist(a, b);
     const end = [a[0] + ((b[0] - a[0]) / len) * length, a[1] + ((b[1] - a[1]) / len) * length].map(round);
+    const joined = store.design.room.walls.some((w) => w !== wall && walls.ends(w).some((p) => dist(p, b) < 1));
+    if (joined) return toast('That end joins other walls. Select a wall in Room to change lengths.');
     store.change((d) => walls.moveCorner(d.room, b, end));
     draft.last = end;
     app.render();
