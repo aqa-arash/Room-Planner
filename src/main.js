@@ -1,0 +1,161 @@
+/** Bootstrap: holds view state and wires store, panels, toolbar and keyboard together. */
+import { $, h, button } from './ui/dom.js';
+import { Store } from './state/store.js';
+import { createActions } from './ui/actions.js';
+import { createCanvas } from './ui/canvas.js';
+import { ask, toast } from './ui/dialog.js';
+import { furniturePanel } from './ui/panels/furniture.js';
+import { libraryPanel } from './ui/panels/library.js';
+import { roomPanel } from './ui/panels/room.js';
+import { designsPanel } from './ui/panels/designs.js';
+import { context } from './core/collision.js';
+import { clamp, dist } from './core/geometry.js';
+
+const PANELS = { furniture: furniturePanel, add: libraryPanel, room: roomPanel, designs: designsPanel };
+const HOME = { angle: 0.78, tilt: 0.95 };
+
+const store = new Store();
+const app = {
+  store, tab: 'furniture', three: false, tool: null, grid: true, zoom: 1, pan: [0, 0],
+  camera: { ...HOME }, selection: null, measure: [], draft: {}, alerts: new Map(),
+};
+app.actions = createActions(app);
+const canvas = createCanvas(app);
+
+app.render = () => {
+  canvas.paint();
+  const panel = $('panel');
+  const scroll = document.querySelector('aside').scrollTop;
+  panel.replaceChildren(...PANELS[app.tab](app).flat().filter(Boolean));
+  document.querySelector('aside').scrollTop = scroll;
+  const pressed = { plan: !app.three, view: app.three, grid: app.grid, measure: app.tool === 'measure', draw: app.tool === 'draw', ...Object.fromEntries(Object.keys(PANELS).map((k) => [`tab-${k}`, app.tab === k])) };
+  for (const [id, on] of Object.entries(pressed)) { $(id).classList.toggle('active', on); $(id).setAttribute('aria-pressed', on); }
+  const { past, future } = store.stacks;
+  $('undo').disabled = !past.length;
+  $('redo').disabled = !future.length;
+  $('designs').replaceChildren(...store.project.designs.map((d) => h('option', { value: d.id, selected: d.id === store.design.id }, d.name)));
+  $('storage').textContent = store.saved ? '✓ Saved in this browser' : 'Not saved · export a backup';
+  const doors = store.design.room.openings.filter((o) => o.type === 'door');
+  $('doors').disabled = !doors.length;
+  $('doors').textContent = doors.some((o) => o.open) ? 'Close doors' : 'Open doors';
+  const folding = foldable();
+  $('fold').hidden = !folding;
+  if (folding) $('fold').textContent = `${folding.folded ? 'Unfold' : 'Fold'} ${folding.name.toLowerCase()}`;
+  $('dining').disabled = !store.design.items.some((f) => f.shape === 'table');
+  $('drawbar').hidden = app.tool !== 'draw';
+};
+
+const foldable = () => {
+  const selected = app.actions.selected();
+  const f = selected?.fold ? selected : store.design.items.find((x) => x.fold);
+  return f && !f.lock ? f : null;
+};
+
+app.fit = () => {
+  app.zoom = 1;
+  app.pan = [0, 0];
+  app.camera = { ...HOME };
+  canvas.refit();
+  app.render();
+};
+app.magnify = (k) => {
+  const old = app.zoom;
+  app.zoom = clamp(old * k, 0.5, 5);
+  app.pan = app.pan.map((n) => (n * app.zoom) / old);
+  canvas.paint();
+};
+app.setTool = (tool) => {
+  app.tool = tool;
+  app.draft = {};
+  app.measure = [];
+  if (tool) { app.three = false; app.selection = null; }
+  if (tool === 'draw') { app.tab = 'room'; $('stage').scrollIntoView({ block: 'nearest' }); }
+  app.render();
+};
+app.select = (selection) => {
+  app.selection = selection;
+  if (selection) app.tab = selection.kind === 'item' ? 'furniture' : 'room';
+  app.render();
+};
+app.openDesign = (id) => {
+  app.selection = null;
+  app.tool = null;
+  store.open(id);
+  app.fit();
+};
+app.confirm = (title, body, ok, onOk) => ask({ title, body, ok, onOk });
+
+const on = (id, fn) => { $(id).onclick = fn; };
+on('plan', () => { app.three = false; app.fit(); });
+on('view', () => { app.three = true; app.tool = null; app.fit(); });
+on('undo', () => store.undo());
+on('redo', () => store.redo());
+on('add', () => { app.tab = 'add'; app.render(); if (innerWidth < 851) document.querySelector('aside').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+on('fit', app.fit);
+on('plus', () => app.magnify(1.25));
+on('minus', () => app.magnify(0.8));
+on('grid', () => { app.grid = !app.grid; app.render(); });
+on('measure', () => app.setTool(app.tool === 'measure' ? null : 'measure'));
+on('draw', () => app.setTool(app.tool === 'draw' ? null : 'draw'));
+on('draw-done', () => app.setTool(null));
+on('draw-new', () => app.confirm('Start from a blank plan?', 'Removes the current walls, doors and windows. You can undo this.', 'Clear walls', () => {
+  store.change((d) => { d.room.walls = []; d.room.openings = []; });
+  app.draft = {};
+  app.render();
+}));
+$('drawbar').onsubmit = (e) => { e.preventDefault(); canvas.setLastLength(Number($('length').value)); $('length').value = ''; };
+on('doors', () => store.change((d) => {
+  const doors = d.room.openings.filter((o) => o.type === 'door');
+  const open = !doors.some((o) => o.open);
+  doors.forEach((o) => { o.open = open; });
+}));
+on('fold', () => { const f = foldable(); if (f) app.actions.fold(f); });
+$('dining').onchange = (e) => { if (e.target.value !== '') app.actions.dining(Number(e.target.value)); e.target.value = ''; };
+for (const tab of Object.keys(PANELS)) {
+  on(`tab-${tab}`, () => {
+    if (tab === 'furniture' || tab === 'room') app.selection = null;
+    app.tab = tab;
+    app.render();
+    document.querySelector('aside').scrollTop = 0;
+  });
+}
+$('designs').onchange = (e) => app.openDesign(e.target.value);
+on('save-copy', () => ask({
+  title: 'Save a copy', body: 'Keeps this layout as it is now. You carry on editing the current design.', ok: 'Save',
+  value: `${store.design.name} v${store.project.designs.length + 1}`.slice(0, 60),
+  onOk: (name) => toast(store.copyDesign(name) ? 'Copy saved' : 'Design limit reached'),
+}));
+on('help', () => ask({
+  title: 'How to use', ok: 'Got it', cancel: false,
+  body: h('ul', {}, [
+    'Room: enter a rectangle’s size or draw walls, then add doors, windows, radiators and columns.',
+    'Add: place furniture, create your own, or import JSON, CSV, OBJ or STL files.',
+    'Drag items in either view. Drag the background to pan the plan or rotate the 3D view.',
+    'Pinch with two fingers to zoom. On a selected item, drag ✥ to move, a corner point to resize and ↻ to rotate.',
+    'Pinch with two fingers to zoom. Drag a round point on a selected item to rotate it.',
+    'Walls are solid. Allow overlap on an item to let it share space.',
+    'Door swing, radiator and ceiling checks are warnings. Measure again before buying.',
+    'Designs: keep several ideas, switch between them, and export a backup.',
+  ].map((line) => h('li', {}, line))),
+}));
+
+window.addEventListener('keydown', (e) => {
+  if ($('modal').open || canvas.busy() || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? store.redo() : store.undo(); }
+  if (e.key === 'Escape') { app.selection = null; return app.setTool(null); }
+  const f = app.actions.selected();
+  if (!f || f.lock) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') app.actions.remove();
+  const vec = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+  if (vec) { e.preventDefault(); const k = e.shiftKey ? 10 : 1; app.actions.nudge(vec[0] * k, vec[1] * k); }
+});
+
+// Undo/redo and design switches can leave the selection pointing at nothing.
+store.subscribe(() => {
+  const { items, room } = store.design;
+  if (app.selection && ![...items, ...room.walls, ...room.openings].some((x) => x.id === app.selection.id)) app.selection = null;
+  app.render();
+});
+new ResizeObserver(() => canvas.paint()).observe($('stage'));
+app.render();
+if (store.damaged) toast('Saved data could not be read. A copy was kept and a sample was opened.');
