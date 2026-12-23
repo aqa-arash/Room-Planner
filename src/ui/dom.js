@@ -25,8 +25,10 @@ export function numberField(label, value, onchange, { min = 0, max = 2000, disab
       const v = parseNumber(e.target.value);
       const next = Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : value;
       e.target.value = Math.round(next * 10) / 10;
-      // Apply after focus has moved on, so rebuilding the panel can keep it there.
-      setTimeout(() => onchange(next));
+      // In a form, Enter submits straight away, so the value must be stored now.
+      // Elsewhere, wait until focus has moved on so rebuilding the panel can keep it.
+      if (e.target.form) onchange(next);
+      else setTimeout(() => onchange(next));
     },
   }));
 }

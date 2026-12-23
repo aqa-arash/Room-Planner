@@ -1,3 +1,4 @@
+import { ends } from '../../core/walls.js';
 import { h, button, numberField } from '../dom.js';
 import { itemBounds, setBoundsPosition, doorWidth } from '../../core/items.js';
 import { round } from '../../core/geometry.js';
@@ -23,6 +24,9 @@ function editor(app, f) {
   const off = f.lock;
   const set = (key) => (v) => actions.editItem(f, () => { f[key] = round(v); });
   const b = itemBounds(f);
+  // Positions are read from the room's left and top inside faces, wherever it was drawn.
+  const points = app.store.design.room.walls.flatMap(ends);
+  const origin = points.length ? { x: Math.min(...points.map((p) => p[0])), y: Math.min(...points.map((p) => p[1])) } : { x: 0, y: 0 };
   const controls = [];
   if (f.doors) {
     const names = f.doors === 1 ? ['door'] : ['left door', 'right door'];
@@ -48,8 +52,8 @@ function editor(app, f) {
       numberField('Depth', f.d, set('d'), { min: 1, disabled: off }),
       numberField('Height', f.h, set('h'), { min: 0.5, max: 600, disabled: off }),
       numberField('Off floor', f.z, set('z'), { max: 600, disabled: off }),
-      numberField('X from left', b.x, (v) => actions.editItem(f, () => setBoundsPosition(f, v, null)), { min: -10000, max: 10000, disabled: off }),
-      numberField('Y from top', b.y, (v) => actions.editItem(f, () => setBoundsPosition(f, null, v)), { min: -10000, max: 10000, disabled: off }),
+      numberField('X from left', b.x - origin.x, (v) => actions.editItem(f, () => setBoundsPosition(f, v + origin.x, null)), { min: -10000, max: 10000, disabled: off }),
+      numberField('Y from top', b.y - origin.y, (v) => actions.editItem(f, () => setBoundsPosition(f, null, v + origin.y)), { min: -10000, max: 10000, disabled: off }),
       numberField('Angle °', f.rot, (v) => actions.rotate(f, v), { min: -360, max: 360, step: 1, disabled: off }),
       h('label', {}, 'Colour', h('input', { type: 'color', value: `#${f.color}`, disabled: off, onchange: (e) => app.store.change(() => { f.color = e.target.value.slice(1); }) }))),
     h('div', { class: 'row' },

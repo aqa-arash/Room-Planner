@@ -338,6 +338,8 @@ export function createCanvas(app) {
     const joined = store.design.room.walls.some((w) => w !== wall && walls.ends(w).some((p) => dist(p, b) < 1));
     if (joined) return toast('That end joins other walls. Select a wall in Room to change lengths.');
     store.change((d) => walls.moveCorner(d.room, b, end));
+    delete app.draft.hover;
+    app.render();
     draft.last = end;
     app.render();
   }

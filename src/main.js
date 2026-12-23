@@ -29,9 +29,12 @@ app.render = () => {
   const scroll = document.querySelector('aside').scrollTop;
   // Rebuilding the panel must not throw keyboard users back to the top of the page.
   const controls = () => [...panel.querySelectorAll('button,input,select,summary')];
+  // The same position only counts if it is still the same control.
+  const identity = (el) => el && `${el.tagName} ${el.getAttribute('aria-label') ?? el.closest('label')?.firstChild?.textContent ?? el.textContent}`;
   const focused = controls().indexOf(document.activeElement);
+  const wanted = identity(controls()[focused]);
   panel.replaceChildren(...PANELS[app.tab](app).flat().filter(Boolean));
-  if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
+  if (focused >= 0 && identity(controls()[focused]) === wanted) controls()[focused].focus({ preventScroll: true });
   document.body.classList.toggle('viewing', app.three);
   document.querySelector('aside').scrollTop = scroll;
   const pressed = { plan: !app.three, view: app.three, grid: app.grid, measure: app.tool === 'measure', draw: app.tool === 'draw', ...Object.fromEntries(Object.keys(PANELS).map((k) => [`tab-${k}`, app.tab === k])) };
